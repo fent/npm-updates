@@ -48,6 +48,9 @@ interface RegistryRootResponse {
  * Emits update events from the npm registry.
  */
 class NPMUpdates extends EventEmitter {
+  static NPMUpdates = NPMUpdates;
+  static default = NPMUpdates;
+
   public options: Required<Omit<NPMUpdates.Options, 'lastSeq'>> & {
     lastSeq?: string | number;
   };
@@ -227,5 +230,10 @@ class NPMUpdates extends EventEmitter {
     this.emit('publish', info);
   }
 }
+
+// Statically recognizable exports for Node.js cjs-module-lexer (ESM named import support)
+module.exports = NPMUpdates;
+module.exports.default = NPMUpdates;
+module.exports.NPMUpdates = NPMUpdates;
 
 export = NPMUpdates;
