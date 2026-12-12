@@ -1,16 +1,17 @@
-const assert = require('node:assert');
-const sinon = require('sinon');
+import assert from 'node:assert';
+import sinon from 'sinon';
 
-const NPMUpdates = require('../lib');
+import NPMUpdates from '../src';
 
-const jsonResponse = (body, status = 200) => ({
-  ok: status >= 200 && status < 300,
-  status,
-  json: async () => body,
-});
+const jsonResponse = (body: unknown, status = 200): Response =>
+  ({
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+  }) as Response;
 
 describe('NPMUpdates', () => {
-  let sandbox;
+  let sandbox: sinon.SinonSandbox;
 
   beforeEach(() => {
     sandbox = sinon.createSandbox();
@@ -63,19 +64,27 @@ describe('NPMUpdates', () => {
       }),
     );
 
-    const npm = new NPMUpdates({ fetch: fetchStub });
+    const npm = new NPMUpdates({
+      fetch: fetchStub as unknown as typeof fetch,
+    });
 
-    const changes = [];
-    const news = [];
-    const updates = [];
-    const published = [];
-    const deleted = [];
+    const changes: string[] = [];
+    const news: string[] = [];
+    const updates: string[] = [];
+    const published: string[] = [];
+    const deleted: string[] = [];
 
-    npm.on('change', (c) => changes.push(c.id));
-    npm.on('new', (p) => news.push(`${p.name}@${p.version}`));
-    npm.on('update', (p) => updates.push(`${p.name}@${p.version}`));
-    npm.on('publish', (p) => published.push(`${p.name}@${p.version}`));
-    npm.on('delete', (id) => deleted.push(id));
+    npm.on('change', (c: NPMUpdates.Change) => changes.push(c.id));
+    npm.on('new', (p: NPMUpdates.PackageVersion) =>
+      news.push(`${p.name}@${p.version}`),
+    );
+    npm.on('update', (p: NPMUpdates.PackageVersion) =>
+      updates.push(`${p.name}@${p.version}`),
+    );
+    npm.on('publish', (p: NPMUpdates.PackageVersion) =>
+      published.push(`${p.name}@${p.version}`),
+    );
+    npm.on('delete', (id: string) => deleted.push(id));
 
     await clock.tickAsync(0);
     npm.stop();
@@ -96,7 +105,7 @@ describe('NPMUpdates', () => {
 
     const npm = new NPMUpdates({
       autoStart: false,
-      fetch: fetchStub,
+      fetch: fetchStub as unknown as typeof fetch,
     });
     npm.start();
     // Calling start() twice is a no-op
@@ -143,7 +152,7 @@ describe('NPMUpdates', () => {
       lastSeq: 10,
       timeBetween: 1000,
       infoTimeout: 500,
-      fetch: fetchStub,
+      fetch: fetchStub as unknown as typeof fetch,
     });
     const changes = sandbox.spy();
     npm.on('change', changes);
@@ -163,7 +172,7 @@ describe('NPMUpdates', () => {
     fetchStub.onCall(0).resolves(jsonResponse({}, 503));
     fetchStub.onCall(1).resolves(jsonResponse({ update_seq: 5 }));
     fetchStub.onCall(2).resolves(jsonResponse({}, 500));
-    fetchStub.onCall(3).callsFake((_url, init) => {
+    fetchStub.onCall(3).callsFake((_url: string, init?: RequestInit) => {
       return new Promise((_res, rej) => {
         init?.signal?.addEventListener('abort', () => {
           rej(new DOMException('Aborted', 'AbortError'));
@@ -173,10 +182,10 @@ describe('NPMUpdates', () => {
 
     const npm = new NPMUpdates({
       timeBetween: 100,
-      fetch: fetchStub,
+      fetch: fetchStub as unknown as typeof fetch,
     });
-    const errors = [];
-    npm.on('error', (err) => errors.push(err));
+    const errors: Error[] = [];
+    npm.on('error', (err: Error) => errors.push(err));
 
     // Poll 1: root 503
     await clock.tickAsync(0);
@@ -209,7 +218,7 @@ describe('NPMUpdates', () => {
     const npm = new NPMUpdates({
       autoStart: false,
       infoTimeout: 100,
-      fetch: fetchStub,
+      fetch: fetchStub as unknown as typeof fetch,
     });
     const publishSpy = sandbox.spy();
     npm.on('publish', publishSpy);
@@ -237,10 +246,10 @@ describe('NPMUpdates', () => {
 
     const npm = new NPMUpdates({
       autoStart: false,
-      fetch: fetchStub,
+      fetch: fetchStub as unknown as typeof fetch,
     });
-    const errors = [];
-    npm.on('error', (err) => errors.push(err));
+    const errors: Error[] = [];
+    npm.on('error', (err: Error) => errors.push(err));
 
     await npm.getInfo('missing-pkg');
     await npm.getInfo('broken-pkg');
@@ -264,7 +273,7 @@ describe('NPMUpdates', () => {
     const npm = new NPMUpdates({
       autoStart: false,
       infoTimeout: 500,
-      fetch: fetchStub,
+      fetch: fetchStub as unknown as typeof fetch,
     });
     npm.paused = false;
     await npm.getInfo('dup');
@@ -280,7 +289,7 @@ describe('NPMUpdates', () => {
   it('uses default options when called with no arguments', () => {
     const fetchStub = sandbox
       .stub(globalThis, 'fetch')
-      .resolves(jsonResponse({ update_seq: 1 }));
+      .resolves(jsonResponse({ update_seq: 1 }) as unknown as Response);
     const npm = new NPMUpdates();
     assert.equal(npm.options.limit, 1000);
     assert.equal(npm.options.timeBetween, 5000);

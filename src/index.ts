@@ -1,13 +1,65 @@
-const { EventEmitter } = require('node:events');
+import { EventEmitter } from 'node:events';
 
 const CHANGES_URI = 'https://replicate.npmjs.com/registry/';
 const REGISTRY_URI = 'https://registry.npmjs.org/';
+
+namespace NPMUpdates {
+  export interface Options {
+    lastSeq?: string | number;
+    limit?: number;
+    timeBetween?: number;
+    infoTimeout?: number;
+    autoStart?: boolean;
+    changesUri?: string;
+    registryUri?: string;
+    fetch?: typeof globalThis.fetch;
+  }
+
+  export interface Change {
+    seq: string | number;
+    id: string;
+    changes: Array<{ rev: string }>;
+    deleted?: boolean;
+  }
+
+  export interface PackageVersion {
+    name: string;
+    version: string;
+    [key: string]: unknown;
+  }
+
+  export interface PackageDocument {
+    'dist-tags'?: { latest?: string; [tag: string]: string | undefined };
+    versions?: Record<string, PackageVersion>;
+    [key: string]: unknown;
+  }
+}
+
+interface ChangesResponse {
+  results?: NPMUpdates.Change[];
+  last_seq?: string | number;
+}
+
+interface RegistryRootResponse {
+  update_seq?: string | number;
+}
 
 /**
  * Emits update events from the npm registry.
  */
 class NPMUpdates extends EventEmitter {
-  constructor(options = {}) {
+  public options: Required<Omit<NPMUpdates.Options, 'lastSeq'>> & {
+    lastSeq?: string | number;
+  };
+  public lastSeq?: string | number;
+  public paused = true;
+
+  private _gettingInfo = new Map<string, NodeJS.Timeout | null>();
+  private _retryTimers = new Set<NodeJS.Timeout>();
+  private _pollTimer: NodeJS.Timeout | null = null;
+  private _abortController: AbortController | null = null;
+
+  constructor(options: NPMUpdates.Options = {}) {
     super();
 
     this.options = {
@@ -22,11 +74,6 @@ class NPMUpdates extends EventEmitter {
     };
 
     this.lastSeq = this.options.lastSeq;
-    this.paused = true;
-    this._gettingInfo = new Map();
-    this._retryTimers = new Set();
-    this._pollTimer = null;
-    this._abortController = null;
 
     if (this.options.autoStart) {
       this.start();
@@ -36,7 +83,7 @@ class NPMUpdates extends EventEmitter {
   /**
    * Starts polling the registry for updates.
    */
-  start() {
+  start(): void {
     if (!this.paused) return;
     this.paused = false;
     void this.poll();
@@ -45,7 +92,7 @@ class NPMUpdates extends EventEmitter {
   /**
    * Stops polling the registry and cancels pending requests and timers.
    */
-  stop() {
+  stop(): void {
     this.paused = true;
     this._abortController?.abort();
     this._abortController = null;
@@ -66,7 +113,7 @@ class NPMUpdates extends EventEmitter {
   /**
    * Polls the `_changes` endpoint once and schedules the next poll.
    */
-  async poll() {
+  async poll(): Promise<void> {
     const controller = new AbortController();
     this._abortController = controller;
 
@@ -78,7 +125,7 @@ class NPMUpdates extends EventEmitter {
         if (!rootRes.ok) {
           throw new Error(`Status Code: ${rootRes.status}`);
         }
-        const root = await rootRes.json();
+        const root = (await rootRes.json()) as RegistryRootResponse;
         this.lastSeq = root.update_seq ?? 0;
       }
 
@@ -90,7 +137,7 @@ class NPMUpdates extends EventEmitter {
         throw new Error(`Status Code: ${res.status}`);
       }
 
-      const data = await res.json();
+      const data = (await res.json()) as ChangesResponse;
       if (data.last_seq != null) {
         this.lastSeq = data.last_seq;
       }
@@ -130,14 +177,14 @@ class NPMUpdates extends EventEmitter {
   /**
    * Fetches package metadata from the registry and emits `new`, `update`, and `publish`.
    */
-  async getInfo(name, attempt = 1) {
+  async getInfo(name: string, attempt = 1): Promise<void> {
     if (attempt > 3) return;
 
     const existing = this._gettingInfo.get(name);
     if (existing) clearTimeout(existing);
     this._gettingInfo.set(name, null);
 
-    let json;
+    let json: NPMUpdates.PackageDocument;
     try {
       const res = await this.options.fetch(
         `${this.options.registryUri}${encodeURIComponent(name)}`,
@@ -146,7 +193,7 @@ class NPMUpdates extends EventEmitter {
         this.emit('error', new Error(`Status Code: ${res.status}`));
         return;
       }
-      json = await res.json();
+      json = (await res.json()) as NPMUpdates.PackageDocument;
     } catch (err) {
       this.emit('error', err);
       return;
@@ -181,4 +228,4 @@ class NPMUpdates extends EventEmitter {
   }
 }
 
-module.exports = NPMUpdates;
+export = NPMUpdates;
