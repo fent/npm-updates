@@ -1,18 +1,16 @@
 # npm-updates
 
-> [!WARNING]
-> This project is no longer maintained and has been archived.
+Emits update events from the npm registry.
 
-Emits update events from the npm repository, or any node modules repository.
-
-![Depfu](https://img.shields.io/depfu/fent/npm-updates)
+[![npm](https://img.shields.io/npm/v/npm-updates)](https://www.npmjs.com/package/npm-updates)
+[![Node.js CI](https://github.com/fent/npm-updates/actions/workflows/nodejs.yml/badge.svg)](https://github.com/fent/npm-updates/actions/workflows/nodejs.yml)
 [![codecov](https://codecov.io/gh/fent/npm-updates/branch/master/graph/badge.svg)](https://codecov.io/gh/fent/npm-updates)
 
 # Usage
 
 ```js
-const NPM = require('npm-updates');
-const npm = new NPM();
+const NPMUpdates = require('npm-updates');
+const npm = new NPMUpdates();
 
 npm.on('update', (info) => {
   console.log('package', info.name, 'was updated to v' + info.version);
@@ -25,25 +23,30 @@ npm.on('new', (info) => {
 
 # API
 
-### new NPM([options])
+### new NPMUpdates([options])
 
-Creates a new instance. `options` can have
+Creates a new instance. `options` can have:
 
-* `autoStart` - Defaults to `true`. Will auto start requesting the registry for updates. If disabled, you can use `start()`.
-* `uri` - You can set the couchdb registry uri that it checks with this.
+* `autoStart` - Defaults to `true`. Automatically starts polling the registry for updates. If disabled, call `start()`.
+* `lastSeq` - Sequence to start polling from. Defaults to the registry's current `update_seq`.
+* `limit` - Max changes per poll. Defaults to `1000`.
+* `timeBetween` - Milliseconds between `_changes` polls. Defaults to `5000`.
+* `infoTimeout` - Milliseconds to deduplicate/retry package metadata fetches. Defaults to `10000`.
+* `changesUri` - CouchDB replication registry base URI. Defaults to `'https://replicate.npmjs.com/registry/'`.
+* `registryUri` - Package metadata registry base URI. Defaults to `'https://registry.npmjs.org/'`.
 
-### NPM#start()
+### NPMUpdates#start()
 
-Starts receiving updates.
+Starts polling for updates.
 
-### NPM#stop()
+### NPMUpdates#stop()
 
-Stops requesting updates and emitting events.
+Stops polling and cancels any in-flight request and pending timers.
 
 ### Event: 'change'
-* `Object`
+* `Change`
 
-Change events from the couchdb `_changes` feed.
+Change entry from the `_changes` feed.
 
 ```js
 { seq: 99230,
@@ -52,35 +55,27 @@ Change events from the couchdb `_changes` feed.
 ```
 
 ### Event: 'new'
-* `Object` - Info.
+* `PackageVersion`
 
-First version of module published. `info` is equivalent to its `package.json` contents.
+First version of a package published.
 
 ### Event: 'update'
-* `Object` - Info.
+* `PackageVersion`
 
- Module is updated to a newer version. `info` is equivalent to its `package.json` contents.
-
+Package updated to a newer version.
 
 ### Event: 'publish'
-* `Object` - Info.
+* `PackageVersion`
 
-Emitted for both `new` and `update` events. `info` is equivalent to its `package.json` contents.
+Emitted for both `new` and `update` events.
 
 ### Event: 'delete'
-* `string` - Name.
+* `string` - Package name.
 
-Module was deleted from the registry.
-
+Package was deleted from the registry.
 
 # Install
 
-    npm install npm-updates
-
-
-# Tests
-Tests are written with [mocha](https://mochajs.org)
-
 ```bash
-npm test
+npm install npm-updates
 ```
