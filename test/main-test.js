@@ -22,7 +22,7 @@ describe('NPMUpdates', () => {
 
   it('fetches initial update_seq and emits new, update, publish, and delete events', async () => {
     const clock = sandbox.useFakeTimers();
-    const fetchStub = sandbox.stub(globalThis, 'fetch');
+    const fetchStub = sandbox.stub();
 
     fetchStub
       .withArgs('https://replicate.npmjs.com/registry/')
@@ -63,7 +63,7 @@ describe('NPMUpdates', () => {
       }),
     );
 
-    const npm = new NPMUpdates();
+    const npm = new NPMUpdates({ fetch: fetchStub });
 
     const changes = [];
     const news = [];
@@ -90,11 +90,14 @@ describe('NPMUpdates', () => {
 
   it('defaults update_seq to 0 and handles missing results/last_seq', async () => {
     const clock = sandbox.useFakeTimers();
-    const fetchStub = sandbox.stub(globalThis, 'fetch');
+    const fetchStub = sandbox.stub();
     fetchStub.onFirstCall().resolves(jsonResponse({}));
     fetchStub.onSecondCall().resolves(jsonResponse({}));
 
-    const npm = new NPMUpdates({ autoStart: false });
+    const npm = new NPMUpdates({
+      autoStart: false,
+      fetch: fetchStub,
+    });
     npm.start();
     // Calling start() twice is a no-op
     npm.start();
@@ -105,7 +108,7 @@ describe('NPMUpdates', () => {
 
   it('deduplicates rapid changes within infoTimeout and re-emits after timeout', async () => {
     const clock = sandbox.useFakeTimers();
-    const fetchStub = sandbox.stub(globalThis, 'fetch');
+    const fetchStub = sandbox.stub();
     fetchStub
       .withArgs(
         'https://replicate.npmjs.com/registry/_changes?since=10&limit=1000',
@@ -140,6 +143,7 @@ describe('NPMUpdates', () => {
       lastSeq: 10,
       timeBetween: 1000,
       infoTimeout: 500,
+      fetch: fetchStub,
     });
     const changes = sandbox.spy();
     npm.on('change', changes);
@@ -155,7 +159,7 @@ describe('NPMUpdates', () => {
 
   it('emits errors on non-200 status and network failures, and ignores abort on stop', async () => {
     const clock = sandbox.useFakeTimers();
-    const fetchStub = sandbox.stub(globalThis, 'fetch');
+    const fetchStub = sandbox.stub();
     fetchStub.onCall(0).resolves(jsonResponse({}, 503));
     fetchStub.onCall(1).resolves(jsonResponse({ update_seq: 5 }));
     fetchStub.onCall(2).resolves(jsonResponse({}, 500));
@@ -167,7 +171,10 @@ describe('NPMUpdates', () => {
       });
     });
 
-    const npm = new NPMUpdates({ timeBetween: 100 });
+    const npm = new NPMUpdates({
+      timeBetween: 100,
+      fetch: fetchStub,
+    });
     const errors = [];
     npm.on('error', (err) => errors.push(err));
 
@@ -190,7 +197,7 @@ describe('NPMUpdates', () => {
 
   it('retries getInfo up to 3 times when dist-tags.latest is missing', async () => {
     const clock = sandbox.useFakeTimers();
-    const fetchStub = sandbox.stub(globalThis, 'fetch');
+    const fetchStub = sandbox.stub();
     fetchStub.onCall(0).resolves(jsonResponse({}));
     fetchStub.onCall(1).resolves(jsonResponse({ 'dist-tags': {} }));
     fetchStub
@@ -199,7 +206,11 @@ describe('NPMUpdates', () => {
         jsonResponse({ 'dist-tags': { latest: '1.0.0' }, versions: {} }),
       );
 
-    const npm = new NPMUpdates({ autoStart: false, infoTimeout: 100 });
+    const npm = new NPMUpdates({
+      autoStart: false,
+      infoTimeout: 100,
+      fetch: fetchStub,
+    });
     const publishSpy = sandbox.spy();
     npm.on('publish', publishSpy);
 
@@ -219,12 +230,15 @@ describe('NPMUpdates', () => {
   });
 
   it('emits error on getInfo HTTP error and network error, and skips timers when paused', async () => {
-    const fetchStub = sandbox.stub(globalThis, 'fetch');
+    const fetchStub = sandbox.stub();
     fetchStub.onCall(0).resolves(jsonResponse({}, 404));
     fetchStub.onCall(1).rejects(new Error('network down'));
     fetchStub.onCall(2).resolves(jsonResponse({}));
 
-    const npm = new NPMUpdates({ autoStart: false });
+    const npm = new NPMUpdates({
+      autoStart: false,
+      fetch: fetchStub,
+    });
     const errors = [];
     npm.on('error', (err) => errors.push(err));
 
@@ -240,14 +254,18 @@ describe('NPMUpdates', () => {
 
   it('clears existing dedup timer when getInfo is called directly twice', async () => {
     const clock = sandbox.useFakeTimers();
-    const fetchStub = sandbox.stub(globalThis, 'fetch').resolves(
+    const fetchStub = sandbox.stub().resolves(
       jsonResponse({
         'dist-tags': { latest: '1.0.0' },
         versions: { '1.0.0': { name: 'dup', version: '1.0.0' } },
       }),
     );
 
-    const npm = new NPMUpdates({ autoStart: false, infoTimeout: 500 });
+    const npm = new NPMUpdates({
+      autoStart: false,
+      infoTimeout: 500,
+      fetch: fetchStub,
+    });
     npm.paused = false;
     await npm.getInfo('dup');
     await npm.getInfo('dup');
@@ -257,5 +275,18 @@ describe('NPMUpdates', () => {
     await pending;
     await clock.tickAsync(500);
     assert.equal(fetchStub.callCount, 3);
+  });
+
+  it('uses default options when called with no arguments', () => {
+    const fetchStub = sandbox
+      .stub(globalThis, 'fetch')
+      .resolves(jsonResponse({ update_seq: 1 }));
+    const npm = new NPMUpdates();
+    assert.equal(npm.options.limit, 1000);
+    assert.equal(npm.options.timeBetween, 5000);
+    assert.equal(npm.options.infoTimeout, 10000);
+    assert.equal(npm.options.autoStart, true);
+    assert.equal(fetchStub.callCount, 1);
+    npm.stop();
   });
 });
