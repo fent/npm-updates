@@ -1,335 +1,261 @@
-/* eslint quotes: "off", maxlen: "off" */
-const NPM         = require('..');
-const assert      = require('assert');
-const path        = require('path');
-const fs          = require('fs');
-const PassThrough = require('stream').PassThrough;
-const nock        = require('nock');
-const sinon       = require('sinon');
+const assert = require('node:assert');
+const sinon = require('sinon');
 
+const NPMUpdates = require('../lib');
 
-const HOST = 'https://skimdb.npmjs.com';
-
-const expectedChanges = [
-  {"seq":99230,"id":"newsemitter","changes":[{"rev":"5-aca7782ab6beeaef30c36b888f817d2e"}]},
-  {"seq":99235,"id":"chain-tiny","changes":[{"rev":"19-82224279a743d2744f10d52697cdaea9"}]},
-  {"seq":99238,"id":"Hanzi","changes":[{"rev":"4-5ed20f975bd563ae5d1c8c1d574fe24c"}],"deleted":true}
-];
-
-const expectedNews = ['newsemitter@0.1.0'];
-const expectedUpdates = ['chain-tiny@0.2.1'];
-const expectedPublished = ['newsemitter@0.1.0', 'chain-tiny@0.2.1'];
-const expectedDeleted = ['Hanzi'];
-
-afterEach(() => { nock.cleanAll(); });
-
-describe('NPM#start()', () => {
-  let clock;
-  before(() => clock = sinon.useFakeTimers());
-  after(() => clock.restore());
-
-  describe('Start it up', () => {
-    it('Emits expected module updates', (done) => {
-      const req1 = nock(HOST)
-        .get('/registry/_changes?feed=continuous&since=1')
-        .replyWithFile(200, path.join(__dirname, 'assets', 'changes1.json'));
-
-      const req2 = nock(HOST)
-        .get('/registry/_changes?feed=continuous&since=53')
-        .replyWithFile(200, path.join(__dirname, 'assets', 'changes2.json'));
-
-      const req3 = nock(HOST)
-        .get('/registry/newsemitter')
-        .replyWithFile(200, path.join(__dirname, 'assets', 'newsemitter.json'));
-
-      const req4 = nock(HOST)
-        .get('/registry/chain-tiny')
-        .replyWithFile(200, path.join(__dirname, 'assets', 'chain-tiny.json'));
-
-      const npm       = new NPM();
-      const changes   = [];
-      const news      = [];
-      const updated   = [];
-      const published = [];
-      const deleted   = [];
-
-      npm.once('stream-end', () => {
-        clock.tick(500);
-      });
-
-      npm.on('change', (obj) => {
-        changes.push(obj);
-      });
-
-      npm.on('new', (info) => {
-        news.push(info.name + '@' + info.version);
-      });
-
-      npm.on('update', (info) => {
-        updated.push(info.name + '@' + info.version);
-      });
-
-      npm.on('publish', (info) => {
-        published.push(info.name + '@' + info.version);
-        if (published.length >= 2) {
-          npm.stop();
-          assert.deepEqual(expectedChanges, changes);
-          assert.deepEqual(expectedNews, news);
-          assert.deepEqual(expectedUpdates, updated);
-          assert.deepEqual(expectedPublished, published);
-          assert.deepEqual(expectedDeleted, deleted);
-          req1.done();
-          req2.done();
-          req3.done();
-          req4.done();
-          done();
-        }
-        clock.tick(500);
-      });
-
-      npm.on('delete', (name) => {
-        deleted.push(name);
-      });
-    });
-  });
-
-  describe('Long running stream', () => {
-    it('Emits changes after some time on first request', (done) => {
-      const npm = new NPM();
-      const changes = sinon.spy();
-
-      const req1 = nock(HOST)
-        .get('/registry/_changes?feed=continuous&since=1')
-        .reply(200, () => {
-          const stream = new PassThrough();
-          const file1 = path.join(__dirname, 'assets', 'changes1.json');
-          fs.readFile(file1, (err, body) => {
-            assert.ifError(err);
-            stream.write(body);
-            assert.equal(changes.length, 0);
-
-            // Wait some time before next data event..
-            setTimeout(() => {
-              const file2 = path.join(__dirname, 'assets', 'changes2.json');
-              fs.readFile(file2, (err, body) => {
-                assert.ifError(err);
-                stream.end(body);
-              });
-            }, 3000);
-            clock.tick(3000);
-          });
-          return stream;
-        });
-
-      const req2 = nock(HOST)
-        .get('/registry/newsemitter')
-        .replyWithFile(200, path.join(__dirname, 'assets', 'newsemitter.json'));
-
-      nock(HOST)
-        .get('/registry/chain-tiny')
-        .replyWithFile(200, path.join(__dirname, 'assets', 'chain-tiny.json'))
-        .on('request', () => {
-          npm.stop();
-          assert.equal(changes.callCount, 3);
-          req1.done();
-          req2.done();
-          done();
-        });
-
-      npm.on('change', changes);
-
-      npm.on('stream-end', () => {
-        npm.stop();
-        clock.tick(500);
-      });
-
-    });
-  });
-
-  describe('Start it up more than once', () => {
-    it('Makes just one request', (done) => {
-      const req1 = nock(HOST)
-        .get('/registry/_changes?feed=continuous&since=1')
-        .replyWithFile(200, path.join(__dirname, 'assets', 'changes1.json'));
-
-      const npm = new NPM({ autoStart: false });
-      npm.start();
-      npm.start();
-      npm.on('stream-end', () => {
-        npm.stop();
-        req1.done();
-        done();
-      });
-    });
-  });
-
-  describe('End it before first request ends', () => {
-    it('Aborts the request in progress', (done) => {
-      const req1 = nock(HOST)
-        .get('/registry/_changes?feed=continuous&since=1')
-        .replyWithFile(200, path.join(__dirname, 'assets', 'changes1.json'));
-
-      const req2 = nock(HOST)
-        .get('/registry/_changes?feed=continuous&since=53')
-        .replyWithFile(200, path.join(__dirname, 'assets', 'changes3.json'));
-
-      const npm = new NPM();
-
-      npm.once('stream-end', () => {
-        clock.tick(500);
-      });
-
-      npm.on('change', () => {
-        npm.stop();
-        clock.tick(3000);
-        req1.done();
-        req2.done();
-        done();
-      });
-    });
-  });
-
-  describe('Stream has same module more than once in short time', () => {
-    it('Emits changes for it once', (done) => {
-      const req1 = nock(HOST)
-        .get('/registry/_changes?feed=continuous&since=2')
-        .replyWithFile(200, path.join(__dirname, 'assets', 'changes4.json'));
-
-      const req2 = nock(HOST)
-        .get('/registry/newsemitter')
-        .replyWithFile(200, path.join(__dirname, 'assets', 'newsemitter.json'));
-
-      const npm = new NPM({ lastSeq: 2 });
-      const changeSpy = sinon.spy();
-
-      npm.on('change', changeSpy);
-
-      npm.once('stream-end', () => {
-        npm.stop();
-        assert.ok(changeSpy.calledOnce);
-        clock.tick(500);
-        req1.done();
-        req2.done();
-        done();
-      });
-    });
-
-    it('Emits changes after info timeout', (done) => {
-      const req1 = nock(HOST)
-        .get('/registry/_changes?feed=continuous&since=2')
-        .replyWithFile(200, path.join(__dirname, 'assets', 'changes4.json'));
-
-      const req2 = nock(HOST)
-        .get('/registry/newsemitter')
-        .replyWithFile(200, path.join(__dirname, 'assets', 'newsemitter.json'));
-
-      const req3 = nock(HOST)
-        .get('/registry/newsemitter')
-        .replyWithFile(200, path.join(__dirname, 'assets', 'newsemitter.json'));
-
-      const req4 = nock(HOST)
-        .get('/registry/_changes?feed=continuous&since=99230')
-        .reply(200, () => {
-          const stream = new PassThrough();
-          process.nextTick(() => {
-            const filepath = path.join(__dirname, 'assets', 'changes4.json');
-            fs.createReadStream(filepath).pipe(stream);
-          });
-          return stream;
-        });
-
-      const npm = new NPM({ lastSeq: 2 });
-      const changeSpy = sinon.spy();
-      npm.on('change', changeSpy);
-
-      npm.on('publish', () => {
-        clock.tick(10000);
-      });
-
-      npm.once('stream-end', () => {
-        assert.ok(changeSpy.calledOnce);
-        clock.tick(500);
-
-        npm.once('stream-end', () => {
-          npm.stop();
-          process.nextTick(() => {
-            assert.ok(changeSpy.calledTwice);
-            req1.done();
-            req2.done();
-            req3.done();
-            req4.done();
-            done();
-          });
-        });
-      });
-    });
-  });
+const jsonResponse = (body, status = 200) => ({
+  ok: status >= 200 && status < 300,
+  status,
+  json: async () => body,
 });
 
-describe('NPM#getInfo()', () => {
-  let setTimeout = global.setTimeout;
-  before(() => { global.setTimeout = (fn, ms, ...args) => {
-    setTimeout(fn, 0, ...args);
-  }; });
-  after(() => { global.setTimeout = setTimeout; });
-  describe('Try retrieving a package without dist-tags', () => {
-    it('Makes no more than n requests', (done) => {
-      const req1 = nock(HOST)
-        .get('/registry/newsemitter')
-        .reply(200, '{}');
-      const req2 = nock(HOST)
-        .get('/registry/newsemitter')
-        .reply(200, '{"dist-tags":{}}');
-      const req3 = nock(HOST)
-        .get('/registry/newsemitter')
-        .reply(200, '{}');
+describe('NPMUpdates', () => {
+  let sandbox;
 
-      req3.on('replied', () => {
-        process.nextTick(() => {
-          req1.done();
-          req2.done();
-          req3.done();
-          done();
+  beforeEach(() => {
+    sandbox = sinon.createSandbox();
+  });
+
+  afterEach(() => {
+    sandbox.restore();
+  });
+
+  it('fetches initial update_seq and emits new, update, publish, and delete events', async () => {
+    const clock = sandbox.useFakeTimers();
+    const fetchStub = sandbox.stub(globalThis, 'fetch');
+
+    fetchStub
+      .withArgs('https://replicate.npmjs.com/registry/')
+      .resolves(jsonResponse({ update_seq: 100 }));
+    fetchStub
+      .withArgs(
+        'https://replicate.npmjs.com/registry/_changes?since=100&limit=1000',
+      )
+      .resolves(
+        jsonResponse({
+          last_seq: 103,
+          results: [
+            { seq: 0, id: 'ignored', changes: [] },
+            { seq: 101, id: 'new-pkg', changes: [{ rev: '1-a' }] },
+            { seq: 102, id: 'upd-pkg', changes: [{ rev: '2-b' }] },
+            {
+              seq: 103,
+              id: 'del-pkg',
+              changes: [{ rev: '3-c' }],
+              deleted: true,
+            },
+          ],
+        }),
+      );
+    fetchStub.withArgs('https://registry.npmjs.org/new-pkg').resolves(
+      jsonResponse({
+        'dist-tags': { latest: '1.0.0' },
+        versions: { '1.0.0': { name: 'new-pkg', version: '1.0.0' } },
+      }),
+    );
+    fetchStub.withArgs('https://registry.npmjs.org/upd-pkg').resolves(
+      jsonResponse({
+        'dist-tags': { latest: '2.0.0' },
+        versions: {
+          '1.0.0': { name: 'upd-pkg', version: '1.0.0' },
+          '2.0.0': { name: 'upd-pkg', version: '2.0.0' },
+        },
+      }),
+    );
+
+    const npm = new NPMUpdates();
+
+    const changes = [];
+    const news = [];
+    const updates = [];
+    const published = [];
+    const deleted = [];
+
+    npm.on('change', (c) => changes.push(c.id));
+    npm.on('new', (p) => news.push(`${p.name}@${p.version}`));
+    npm.on('update', (p) => updates.push(`${p.name}@${p.version}`));
+    npm.on('publish', (p) => published.push(`${p.name}@${p.version}`));
+    npm.on('delete', (id) => deleted.push(id));
+
+    await clock.tickAsync(0);
+    npm.stop();
+
+    assert.deepEqual(changes, ['new-pkg', 'upd-pkg', 'del-pkg']);
+    assert.deepEqual(news, ['new-pkg@1.0.0']);
+    assert.deepEqual(updates, ['upd-pkg@2.0.0']);
+    assert.deepEqual(published, ['new-pkg@1.0.0', 'upd-pkg@2.0.0']);
+    assert.deepEqual(deleted, ['del-pkg']);
+    assert.equal(npm.lastSeq, 103);
+  });
+
+  it('defaults update_seq to 0 and handles missing results/last_seq', async () => {
+    const clock = sandbox.useFakeTimers();
+    const fetchStub = sandbox.stub(globalThis, 'fetch');
+    fetchStub.onFirstCall().resolves(jsonResponse({}));
+    fetchStub.onSecondCall().resolves(jsonResponse({}));
+
+    const npm = new NPMUpdates({ autoStart: false });
+    npm.start();
+    // Calling start() twice is a no-op
+    npm.start();
+    await clock.tickAsync(0);
+    assert.equal(npm.lastSeq, 0);
+    npm.stop();
+  });
+
+  it('deduplicates rapid changes within infoTimeout and re-emits after timeout', async () => {
+    const clock = sandbox.useFakeTimers();
+    const fetchStub = sandbox.stub(globalThis, 'fetch');
+    fetchStub
+      .withArgs(
+        'https://replicate.npmjs.com/registry/_changes?since=10&limit=1000',
+      )
+      .resolves(
+        jsonResponse({
+          last_seq: 12,
+          results: [
+            { seq: 11, id: '@scope/pkg', changes: [{ rev: '1-a' }] },
+            { seq: 12, id: '@scope/pkg', changes: [{ rev: '2-b' }] },
+          ],
+        }),
+      );
+    fetchStub
+      .withArgs(
+        'https://replicate.npmjs.com/registry/_changes?since=12&limit=1000',
+      )
+      .resolves(
+        jsonResponse({
+          last_seq: 13,
+          results: [{ seq: 13, id: '@scope/pkg', changes: [{ rev: '3-c' }] }],
+        }),
+      );
+    fetchStub.withArgs('https://registry.npmjs.org/%40scope%2Fpkg').resolves(
+      jsonResponse({
+        'dist-tags': { latest: '1.0.0' },
+        versions: { '1.0.0': { name: '@scope/pkg', version: '1.0.0' } },
+      }),
+    );
+
+    const npm = new NPMUpdates({
+      lastSeq: 10,
+      timeBetween: 1000,
+      infoTimeout: 500,
+    });
+    const changes = sandbox.spy();
+    npm.on('change', changes);
+
+    await clock.tickAsync(0);
+    assert.equal(changes.callCount, 1);
+
+    // After infoTimeout (500ms) and timeBetween (1000ms), second poll runs and emits again
+    await clock.tickAsync(1000);
+    assert.equal(changes.callCount, 2);
+    npm.stop();
+  });
+
+  it('emits errors on non-200 status and network failures, and ignores abort on stop', async () => {
+    const clock = sandbox.useFakeTimers();
+    const fetchStub = sandbox.stub(globalThis, 'fetch');
+    fetchStub.onCall(0).resolves(jsonResponse({}, 503));
+    fetchStub.onCall(1).resolves(jsonResponse({ update_seq: 5 }));
+    fetchStub.onCall(2).resolves(jsonResponse({}, 500));
+    fetchStub.onCall(3).callsFake((_url, init) => {
+      return new Promise((_res, rej) => {
+        init?.signal?.addEventListener('abort', () => {
+          rej(new DOMException('Aborted', 'AbortError'));
         });
       });
-
-      const npm = new NPM({ autoStart: false });
-      npm.on('publish', () => {
-        throw Error('Should not publish without dist-tags');
-      });
-      npm.getInfo('newsemitter');
     });
+
+    const npm = new NPMUpdates({ timeBetween: 100 });
+    const errors = [];
+    npm.on('error', (err) => errors.push(err));
+
+    // Poll 1: root 503
+    await clock.tickAsync(0);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0].message, /Status Code: 503/);
+
+    // Poll 2: root ok, _changes 500
+    await clock.tickAsync(100);
+    assert.equal(errors.length, 2);
+    assert.match(errors[1].message, /Status Code: 500/);
+
+    // Poll 3: in-flight when stop() is called -> aborted silently
+    await clock.tickAsync(100);
+    npm.stop();
+    await clock.tickAsync(100);
+    assert.equal(errors.length, 2);
   });
 
-  describe('Try to retrieve a module that returns an error', () => {
-    it('Emits an error', (done) => {
-      const req1 = nock(HOST)
-        .get('/registry/newsemitter')
-        .replyWithError('Something awful happened');
+  it('retries getInfo up to 3 times when dist-tags.latest is missing', async () => {
+    const clock = sandbox.useFakeTimers();
+    const fetchStub = sandbox.stub(globalThis, 'fetch');
+    fetchStub.onCall(0).resolves(jsonResponse({}));
+    fetchStub.onCall(1).resolves(jsonResponse({ 'dist-tags': {} }));
+    fetchStub
+      .onCall(2)
+      .resolves(
+        jsonResponse({ 'dist-tags': { latest: '1.0.0' }, versions: {} }),
+      );
 
-      const npm = new NPM({ autoStart: false });
-      npm.on('error', (err) => {
-        assert.ok(/awful/.test(err.message));
-        req1.done();
-        done();
-      });
-      npm.getInfo('newsemitter');
-    });
+    const npm = new NPMUpdates({ autoStart: false, infoTimeout: 100 });
+    const publishSpy = sandbox.spy();
+    npm.on('publish', publishSpy);
+
+    npm.paused = false;
+    await npm.getInfo('pending-pkg');
+    await clock.tickAsync(100);
+    await clock.tickAsync(100);
+    await clock.tickAsync(100);
+
+    assert.equal(fetchStub.callCount, 3);
+    assert.equal(publishSpy.callCount, 0);
+
+    // Calling stop() clears pending retry timers cleanly
+    fetchStub.onCall(3).resolves(jsonResponse({}));
+    await npm.getInfo('pending-pkg');
+    npm.stop();
   });
 
-  describe('Try to retrieve a non-existant module', () => {
-    it('Emits an error', (done) => {
-      const req1 = nock(HOST)
-        .get('/registry/dontexist')
-        .reply(404);
+  it('emits error on getInfo HTTP error and network error, and skips timers when paused', async () => {
+    const fetchStub = sandbox.stub(globalThis, 'fetch');
+    fetchStub.onCall(0).resolves(jsonResponse({}, 404));
+    fetchStub.onCall(1).rejects(new Error('network down'));
+    fetchStub.onCall(2).resolves(jsonResponse({}));
 
-      const npm = new NPM({ autoStart: false });
-      npm.on('error', (err) => {
-        assert.ok(/Status Code: 404/.test(err.message));
-        req1.done();
-        done();
-      });
-      npm.getInfo('dontexist');
-    });
+    const npm = new NPMUpdates({ autoStart: false });
+    const errors = [];
+    npm.on('error', (err) => errors.push(err));
+
+    await npm.getInfo('missing-pkg');
+    await npm.getInfo('broken-pkg');
+    // While paused, missing dist-tags does not schedule a retry timer
+    await npm.getInfo('paused-pkg');
+
+    assert.equal(errors.length, 2);
+    assert.match(errors[0].message, /Status Code: 404/);
+    assert.match(errors[1].message, /network down/);
+  });
+
+  it('clears existing dedup timer when getInfo is called directly twice', async () => {
+    const clock = sandbox.useFakeTimers();
+    const fetchStub = sandbox.stub(globalThis, 'fetch').resolves(
+      jsonResponse({
+        'dist-tags': { latest: '1.0.0' },
+        versions: { '1.0.0': { name: 'dup', version: '1.0.0' } },
+      }),
+    );
+
+    const npm = new NPMUpdates({ autoStart: false, infoTimeout: 500 });
+    npm.paused = false;
+    await npm.getInfo('dup');
+    await npm.getInfo('dup');
+    // Calling stop() with an in-flight getInfo (null timer) clears cleanly
+    const pending = npm.getInfo('in-flight');
+    npm.stop();
+    await pending;
+    await clock.tickAsync(500);
+    assert.equal(fetchStub.callCount, 3);
   });
 });

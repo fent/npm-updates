@@ -21,23 +21,18 @@
     "lib"
   ],
   "scripts": {
-    "test": "istanbul cover node_modules/.bin/_mocha -- test/*-test.js"
+    "test": "mocha test/*-test.js"
   },
   "directories": {
     "lib": "./lib"
   },
-  "dependencies": {
-    "jstream": "~1.1.1",
-    "request": "^2.88.0"
-  },
   "devDependencies": {
     "istanbul": "^0.4.5",
     "mocha": "^6.0.0",
-    "nock": "^11.1.0",
     "sinon": "^8.0.0"
   },
   "engines": {
-    "node": ">=6"
+    "node": ">=20"
   },
   "license": "MIT"
 }
